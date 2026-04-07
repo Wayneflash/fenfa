@@ -180,6 +180,49 @@ async function loadSelectedPlatforms(): Promise<string[] | null> {
   }
 }
 
+async function sendExtractMessageWithRetry(tabId: number, retries = 3): Promise<any | null> {
+  const delays = [0, 300, 900]
+  let lastError: unknown = null
+  let injectionAttempted = false
+
+  for (let i = 0; i < Math.min(retries, delays.length); i++) {
+    try {
+      if (delays[i] > 0) {
+        await new Promise(resolve => setTimeout(resolve, delays[i]))
+      }
+      const response = await chrome.tabs.sendMessage(tabId, { type: 'EXTRACT_ARTICLE' })
+      if (response?.article) return response
+    } catch (error) {
+      lastError = error
+      const msg = (error as Error)?.message || ''
+      // 扩展更新/重载后，已打开页面可能还没注入 content script
+      if (!injectionAttempted && msg.includes('Receiving end does not exist')) {
+        injectionAttempted = true
+        try {
+          const manifest = chrome.runtime.getManifest() as chrome.runtime.ManifestV3
+          const contentScripts = manifest.content_scripts || []
+          const extractorEntry = contentScripts.find(cs => (cs.js || []).some(file => file.includes('extractor')))
+          const filesToInject = extractorEntry?.js || []
+          if (filesToInject.length > 0) {
+            await chrome.scripting.executeScript({
+              target: { tabId },
+              files: filesToInject,
+            })
+            logger.debug('Extractor content script injected, retrying...')
+          }
+        } catch (injectError) {
+          logger.debug('Content script injection failed:', injectError)
+        }
+      }
+    }
+  }
+
+  if (lastError) {
+    logger.debug('sendExtractMessageWithRetry failed:', lastError)
+  }
+  return null
+}
+
 export const useSyncStore = create<SyncState>((set, get) => ({
   status: 'loading',
   article: null,
@@ -314,12 +357,14 @@ export const useSyncStore = create<SyncState>((set, get) => ({
       logger.debug('loadArticle - current tab:', tab?.url)
       if (!tab?.id) return
 
-      const response = await chrome.tabs.sendMessage(tab.id, { type: 'EXTRACT_ARTICLE' })
+      const response = await sendExtractMessageWithRetry(tab.id, 3)
       logger.debug('loadArticle - response:', response)
       if (response?.article) {
         set({ article: response.article })
         // 追踪内容特征
         trackArticleProfile(response.article, 'popup')
+      } else {
+        logger.debug('loadArticle - extractor returned empty')
       }
     } catch (error) {
       logger.error('Failed to extract article:', error)

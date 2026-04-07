@@ -31,7 +31,6 @@ import {
   ZhihuAdapter,
   JuejinAdapter,
   CSDNAdapter,
-  WeiboAdapter,
   BilibiliAdapter,
   BaijiahaoAdapter,
   YuqueAdapter,
@@ -80,7 +79,6 @@ function getPrivateAdapters(): AdapterConstructor[] {
 const ADAPTER_CLASSES: AdapterConstructor[] = [
   ZhihuAdapter,
   JuejinAdapter,
-  WeiboAdapter,
   BilibiliAdapter,
   BaijiahaoAdapter,
   CSDNAdapter,
@@ -105,6 +103,42 @@ interface AdapterEntry {
   meta: PlatformMeta
   factory: () => PlatformAdapter
   preprocessConfig?: Record<string, unknown>
+}
+
+/**
+ * 平台显示优先级（数值越小越靠前）
+ * 目标：优先展示更主流、且更容易被搜索/AI检索收录的内容平台
+ */
+const PLATFORM_PRIORITY: Record<string, number> = {
+  zhihu: 1,
+  juejin: 2,
+  csdn: 3,
+  cnblogs: 4,
+  segmentfault: 5,
+  oschina: 6,
+  '51cto': 7,
+  baijiahao: 8,
+  bilibili: 10,
+  sohu: 11,
+  yuque: 12,
+  weixin: 13,
+  woshipm: 14,
+  douban: 15,
+  xueqiu: 16,
+  eastmoney: 17,
+  imooc: 18,
+  'zip-download': 99,
+}
+
+function sortPlatformMetas<T extends { id: string; name?: string }>(metas: T[]): T[] {
+  return [...metas].sort((a, b) => {
+    const aPriority = PLATFORM_PRIORITY[a.id] ?? 50
+    const bPriority = PLATFORM_PRIORITY[b.id] ?? 50
+    if (aPriority !== bPriority) {
+      return aPriority - bPriority
+    }
+    return (a.name || a.id).localeCompare(b.name || b.id, 'zh-CN')
+  })
 }
 
 // 生成适配器注册条目（包含 preprocessConfig）
@@ -158,7 +192,7 @@ export async function getAdapter(platformId: string): Promise<PlatformAdapter | 
  * 获取所有平台元信息
  */
 export function getAllPlatformMetas() {
-  return adapterRegistry.getAllMeta()
+  return sortPlatformMetas(adapterRegistry.getAllMeta())
 }
 
 /**
@@ -266,7 +300,7 @@ export async function clearAuthCache(): Promise<void> {
 export async function checkAllPlatformsAuth(forceRefresh = false) {
   await initAdapters()
 
-  const metas = adapterRegistry.getAllMeta()
+  const metas = sortPlatformMetas(adapterRegistry.getAllMeta())
   const cache = await getCachedAuth()
   const now = Date.now()
   const results: Array<PlatformMeta & { isAuthenticated: boolean; username?: string; error?: string }> = []

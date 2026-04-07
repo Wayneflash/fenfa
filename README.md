@@ -298,7 +298,6 @@ pnpm build
 
 ## Author
 
-**fun** · 独立开发者 · [GitHub](https://github.com/lljxx1) · [主页](https://fun0.netlify.app/about/)
 
 ## License
 

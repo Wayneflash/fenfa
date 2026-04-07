@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Settings, Plus, Clock, X, Download, Info } from 'lucide-react'
+import { Settings, Plus, Clock, X, Download } from 'lucide-react'
 import { useSyncStore } from '../stores/sync'
 import { SettingsDrawer } from '../components/SettingsDrawer'
 import { SyncDialog } from '@/components/sync-dialog'
@@ -43,7 +43,6 @@ export function HomeNew() {
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null)
   const [floatingEnabled, setFloatingEnabled] = useState(false)
   const [isFirstSync, setIsFirstSync] = useState(false)
-  const [showShareTip, setShowShareTip] = useState(false)
 
   // Load data
   useEffect(() => {
@@ -62,12 +61,9 @@ export function HomeNew() {
       } catch {}
       loadAllPlatforms()
       loadArticle()
-      chrome.storage.local.get(['floatingButtonEnabled', 'syncHistory', 'dismissedShareTip'], (r) => {
+      chrome.storage.local.get(['floatingButtonEnabled', 'syncHistory'], (r) => {
         setFloatingEnabled(r.floatingButtonEnabled ?? false)
         setIsFirstSync(!r.syncHistory || r.syncHistory.length === 0)
-        if (!r.dismissedShareTip) {
-          setShowShareTip(true)
-        }
       })
       const cached = await getCachedUpdateInfo()
       if (cached?.hasUpdate && cached.info) {
@@ -124,7 +120,7 @@ export function HomeNew() {
       <header className="flex-shrink-0 flex items-center justify-between px-4 py-2.5 border-b">
         <div className="flex items-center gap-2">
           <img src="/assets/icon-48.png" alt="Logo" className="w-6 h-6" />
-          <h1 className="font-semibold">文章同步助手</h1>
+          <h1 className="font-semibold">小AI同步助手</h1>
         </div>
         <nav className="flex items-center gap-0.5">
           <button
@@ -140,13 +136,6 @@ export function HomeNew() {
           >
             <Clock className="w-3.5 h-3.5" />
             <span className="text-[10px] text-muted-foreground leading-none">历史</span>
-          </button>
-          <button
-            onClick={() => navigate('/about')}
-            className="flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg hover:bg-muted transition-colors"
-          >
-            <Info className="w-3.5 h-3.5" />
-            <span className="text-[10px] text-muted-foreground leading-none">关于</span>
           </button>
           <button
             onClick={() => {
@@ -197,49 +186,6 @@ export function HomeNew() {
             {updateInfo.info.releaseNotes && (
               <p className="text-xs text-muted-foreground mt-1">{updateInfo.info.releaseNotes}</p>
             )}
-          </div>
-        </div>
-      )}
-
-      {/* Share / welcome banner (first time only) */}
-      {showShareTip && (
-        <div className="px-4 pt-3">
-          <div className="bg-muted/50 rounded-lg p-3 text-sm relative">
-            <button
-              onClick={() => {
-                setShowShareTip(false)
-                chrome.storage.local.set({ dismissedShareTip: true })
-              }}
-              className="absolute top-2 right-2 text-muted-foreground hover:text-foreground"
-            >
-              <X className="w-4 h-4" />
-            </button>
-            <p className="font-medium mb-1.5">谢谢支持！</p>
-            <p className="text-xs text-muted-foreground leading-relaxed">
-              如果觉得本工具不错，还请分享给你的朋友！
-              <br />
-              如果你是开发者，欢迎参与进来{' '}
-              <a
-                href="https://github.com/wechatsync/Wechatsync"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-primary hover:underline"
-              >
-                GitHub
-              </a>
-            </p>
-            <hr className="my-2 border-border" />
-            <p className="text-xs text-muted-foreground text-right">
-              by{' '}
-              <a
-                href="https://fun0.netlify.app/about/?utm_source=wechatsync"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-primary hover:underline"
-              >
-                fun
-              </a>
-            </p>
           </div>
         </div>
       )}

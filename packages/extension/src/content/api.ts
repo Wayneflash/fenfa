@@ -240,7 +240,7 @@ window.addEventListener('message', async (evt) => {
           type: 'UPLOAD_IMAGE',
           payload: {
             src: data.src,
-            platform: data.account?.type || 'weibo',
+      platform: data.account?.type || 'zhihu',
           },
         }, (resp) => {
           if (chrome.runtime.lastError) {

@@ -915,7 +915,7 @@ async function handleMessage(message: MessageAction, sender?: chrome.runtime.Mes
     }
 
     case 'UPLOAD_IMAGE': {
-      const { src, platform = 'weibo' } = message.payload
+      const { src, platform = 'zhihu' } = message.payload
 
       try {
         // 获取适配器
@@ -966,7 +966,7 @@ async function handleMessage(message: MessageAction, sender?: chrome.runtime.Mes
 
       try {
         // 获取平台适配器
-        const platform = data.account?.type || data.platform || 'weibo'
+        const platform = data.account?.type || data.platform || 'zhihu'
         const adapter = await getAdapter(platform)
 
         if (!adapter) {
@@ -1046,7 +1046,7 @@ async function handleMessage(message: MessageAction, sender?: chrome.runtime.Mes
 function createContextMenu() {
   chrome.contextMenus.create({
     id: 'wechatsync-open-editor',
-    title: '同步助手 - 提取并编辑文章',
+    title: '小AI同步助手 - 提取并编辑文章',
     contexts: ['page', 'selection'],
   })
 }
@@ -1135,7 +1135,7 @@ chrome.runtime.onInstalled.addListener(async details => {
   }
 
   // 升级时打开 changelog 页面
-  if (details.reason === 'update') {
+  if (false && details.reason === 'update') {
     const previousVersion = details.previousVersion || '0.0.0'
     const currentVersion = chrome.runtime.getManifest().version
 
@@ -1152,13 +1152,6 @@ chrome.runtime.onInstalled.addListener(async details => {
     }
   }
 
-  // 首次安装时打开欢迎页
-  if (details.reason === 'install') {
-    chrome.tabs.create({
-      url: 'https://www.wechatsync.com/?utm_source=extension&utm_medium=install',
-      active: true,
-    })
-  }
 })
 
 /**

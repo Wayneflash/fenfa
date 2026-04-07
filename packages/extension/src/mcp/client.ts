@@ -403,7 +403,7 @@ class McpClient {
       case 'uploadImage': {
         const imageData = params?.imageData as string
         const mimeType = params?.mimeType as string
-        const platform = (params?.platform as string) || 'weibo'
+    const platform = (params?.platform as string) || 'zhihu'
 
         if (!imageData) throw new Error('Missing imageData parameter')
         if (!mimeType) throw new Error('Missing mimeType parameter')
@@ -416,7 +416,7 @@ class McpClient {
         const uploadId = params?.uploadId as string
         const totalChunks = params?.totalChunks as number
         const mimeType = params?.mimeType as string
-        const platform = (params?.platform as string) || 'weibo'
+    const platform = (params?.platform as string) || 'zhihu'
 
         if (!uploadId) throw new Error('Missing uploadId')
         if (!totalChunks) throw new Error('Missing totalChunks')

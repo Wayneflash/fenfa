@@ -294,27 +294,48 @@ export class ZhihuAdapter extends CodeAdapter {
       return { url }
     }
 
-    // 远程 URL 使用知乎 URL 上传 API
-    const response = await this.runtime.fetch('https://zhuanlan.zhihu.com/api/uploaded_images', {
-      method: 'POST',
-      credentials: 'include',
-      headers: {
-        'x-requested-with': 'fetch',
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: new URLSearchParams({
-        url: src,
-        source: 'article',
-      }),
-    })
+    // 远程 URL 优先使用知乎 URL 代传，失败时回退到二进制上传
+    try {
+      const response = await this.runtime.fetch('https://zhuanlan.zhihu.com/api/uploaded_images', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'x-requested-with': 'fetch',
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({
+          url: src,
+          source: 'article',
+        }),
+      })
 
-    const data = await response.json() as { src?: string; hash?: string }
+      if (!response.ok) {
+        const text = await response.text()
+        throw new Error(`Zhihu relay upload failed: ${response.status} ${text.slice(0, 200)}`)
+      }
 
-    if (data.src) {
-      return { url: data.src }
+      const data = await response.json() as { src?: string; hash?: string }
+      if (data.src) {
+        return { url: data.src }
+      }
+
+      throw new Error('Zhihu relay upload returned empty src')
+    } catch (error) {
+      logger.warn('Relay upload failed, fallback to binary upload:', error)
     }
 
-    throw new Error('图片上传失败')
+    // 回退方案：先下载源图，再走二进制上传链路
+    const imageResponse = await this.runtime.fetch(src, {
+      method: 'GET',
+      credentials: 'include',
+    })
+    if (!imageResponse.ok) {
+      throw new Error(`Download source image failed: ${imageResponse.status}`)
+    }
+
+    const blob = await imageResponse.blob()
+    const url = await this.uploadImageBinaryInternal(blob)
+    return { url }
   }
 
   /**

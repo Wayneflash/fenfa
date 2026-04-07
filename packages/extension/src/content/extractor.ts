@@ -32,6 +32,18 @@ interface ExtractedArticle {
   }
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms))
+}
+
+function isUsableArticle(article: ExtractedArticle | null): article is ExtractedArticle {
+  if (!article) return false
+  const text = (article.markdown || '').replace(/\s+/g, '').trim()
+  if (text.length < 60) return false
+  if (!article.title || article.title.trim().length < 2) return false
+  return true
+}
+
 /**
  * 提取文章内容
  */
@@ -58,6 +70,35 @@ async function extractArticle(): Promise<ExtractedArticle | null> {
 
   // 通用提取 (使用 Safari Reader / Readability)
   return extractGenericArticle()
+}
+
+/**
+ * 增强提取：针对动态站点做重试，提升成功率
+ */
+async function extractArticleRobust(): Promise<ExtractedArticle | null> {
+  const retryDelays = [0, 400, 1000, 1800]
+
+  for (let i = 0; i < retryDelays.length; i++) {
+    if (retryDelays[i] > 0) {
+      await sleep(retryDelays[i])
+    }
+
+    // 页面变为后台时不再继续重试，减少无意义提取
+    if (document.visibilityState === 'hidden' && i > 0) {
+      break
+    }
+
+    const article = await extractArticle()
+    if (isUsableArticle(article)) {
+      if (i > 0) {
+        logger.debug(`extractArticleRobust: success on retry #${i}`)
+      }
+      return article
+    }
+  }
+
+  // 最后兜底：即使长度略短，也尽量返回一次提取结果
+  return extractArticle()
 }
 
 /**
@@ -773,15 +814,17 @@ function extractWithSiteConfig(config: SiteExtractConfig): ExtractedArticle | nu
  * 使用 Safari ReaderArticleFinder / Defuddle 并行竞争
  */
 function extractGenericArticle(): ExtractedArticle | null {
-  // 使用统一的 Reader 提取器
-  const result = extractWithReader()
+  const readerResult = extractWithReader()
+  const readerArticle = readerResult ? readerResultToArticle(readerResult) : null
+  const selectorArticle = extractWithSelectors()
 
-  if (result) {
-    return readerResultToArticle(result)
+  if (readerArticle && selectorArticle) {
+    return scoreExtractedArticle(readerArticle) >= scoreExtractedArticle(selectorArticle)
+      ? readerArticle
+      : selectorArticle
   }
 
-  // 如果 Reader 提取失败，尝试简单的选择器
-  return extractWithSelectors()
+  return readerArticle || selectorArticle
 }
 
 /**
@@ -791,6 +834,7 @@ function readerResultToArticle(result: ReaderResult): ExtractedArticle {
   // 创建临时 DOM 进行预处理
   const tempDiv = document.createElement('div')
   tempDiv.innerHTML = result.content
+  stripNonContentNodes(tempDiv)
   preprocessContentDOM(tempDiv)
   const processedHtml = tempDiv.innerHTML
 
@@ -811,6 +855,115 @@ function readerResultToArticle(result: ReaderResult): ExtractedArticle {
 }
 
 /**
+ * 评估提取结果质量，分数越高表示内容越可信
+ */
+function scoreExtractedArticle(article: ExtractedArticle): number {
+  const text = (article.markdown || '').replace(/\s+/g, ' ').trim()
+  const html = (article.html || '').trim()
+  const len = text.length
+  if (len < 80) return -1000
+
+  const paragraphCount = (html.match(/<p[\s>]/gi) || []).length
+  const headingCount = (html.match(/<h[1-3][\s>]/gi) || []).length
+  const imageCount = (html.match(/<img[\s>]/gi) || []).length
+  const navLikeCount = (html.match(/(comment|related|recommend|sidebar|footer|breadcrumb)/gi) || []).length
+
+  let score = 0
+  score += Math.min(len, 8000) / 20
+  score += paragraphCount * 6
+  score += headingCount * 8
+  score += Math.min(imageCount, 8) * 2
+  score -= navLikeCount * 10
+
+  return score
+}
+
+function isProbablyHidden(el: Element): boolean {
+  const style = window.getComputedStyle(el as HTMLElement)
+  if (style.display === 'none' || style.visibility === 'hidden') return true
+  const rect = (el as HTMLElement).getBoundingClientRect()
+  return rect.width < 40 || rect.height < 40
+}
+
+function stripNonContentNodes(container: HTMLElement): void {
+  container.querySelectorAll('script, style, noscript, template, iframe, form, button, input, select, textarea').forEach(el => el.remove())
+  container.querySelectorAll('nav, footer, aside').forEach(el => el.remove())
+
+  container.querySelectorAll('*').forEach((el) => {
+    const className = (el as HTMLElement).className || ''
+    const id = (el as HTMLElement).id || ''
+    const marker = `${className} ${id}`.toLowerCase()
+    if (
+      marker.includes('comment') ||
+      marker.includes('related') ||
+      marker.includes('recommend') ||
+      marker.includes('sidebar') ||
+      marker.includes('breadcrumb') ||
+      marker.includes('share') ||
+      marker.includes('advert') ||
+      marker.includes('ad-')
+    ) {
+      el.remove()
+    }
+  })
+}
+
+function getBestContentElement(selectors: string[]): HTMLElement | null {
+  const candidates: HTMLElement[] = []
+  const seen = new Set<HTMLElement>()
+
+  for (const selector of selectors) {
+    const nodes = Array.from(document.querySelectorAll(selector)).slice(0, 6)
+    for (const node of nodes) {
+      if (!(node instanceof HTMLElement)) continue
+      if (seen.has(node)) continue
+      if (isProbablyHidden(node)) continue
+      seen.add(node)
+      candidates.push(node)
+    }
+  }
+
+  let best: { el: HTMLElement; score: number } | null = null
+
+  for (const el of candidates) {
+    const text = (el.innerText || '').replace(/\s+/g, ' ').trim()
+    const textLen = text.length
+    if (textLen < 120) continue
+
+    const pCount = el.querySelectorAll('p').length
+    const headingCount = el.querySelectorAll('h1,h2,h3').length
+    const imageCount = el.querySelectorAll('img').length
+
+    let linkTextLen = 0
+    el.querySelectorAll('a').forEach(a => {
+      linkTextLen += (a.textContent || '').trim().length
+    })
+    const linkDensity = linkTextLen / Math.max(1, textLen)
+
+    const classMarker = `${el.className} ${el.id}`.toLowerCase()
+    const noisePenalty =
+      (classMarker.includes('comment') ? 200 : 0) +
+      (classMarker.includes('sidebar') ? 250 : 0) +
+      (classMarker.includes('footer') ? 250 : 0) +
+      (classMarker.includes('nav') ? 120 : 0)
+
+    const score =
+      textLen +
+      pCount * 120 +
+      headingCount * 160 +
+      Math.min(imageCount, 8) * 30 -
+      linkDensity * 1500 -
+      noisePenalty
+
+    if (!best || score > best.score) {
+      best = { el, score }
+    }
+  }
+
+  return best?.el || null
+}
+
+/**
  * 使用 CSS 选择器提取 (最后手段)
  */
 function extractWithSelectors(): ExtractedArticle | null {
@@ -825,11 +978,23 @@ function extractWithSelectors(): ExtractedArticle | null {
     ],
     content: [
       'article',
+      '[role="main"]',
+      'main article',
+      'main .content',
+      'main',
+      '#content',
+      '#main-content',
+      '.main-content',
+      '.article',
       '.article-content',
       '.post-content',
       '.entry-content',
+      '.entry',
+      '.content',
+      '.markdown-body',
+      '.RichText',
       '[itemprop="articleBody"]',
-      'main',
+      '.prose',
     ],
   }
 
@@ -843,26 +1008,18 @@ function extractWithSelectors(): ExtractedArticle | null {
   }
 
   let html: string | null = null
-  for (const selector of selectors.content) {
-    const el = document.querySelector(selector)
-    if (el?.innerHTML) {
-      // 在原始 DOM 上简化代码块
-      const codeBlockBackups = backupAndSimplifyCodeBlocks(el)
-
-      try {
-        // 克隆并预处理
-        const clonedContent = el.cloneNode(true) as HTMLElement
-
-        // 恢复原始 DOM
-        restoreCodeBlocks(codeBlockBackups)
-
-        preprocessContentDOM(clonedContent)
-        html = clonedContent.innerHTML
-        break
-      } catch (e) {
-        restoreCodeBlocks(codeBlockBackups)
-        throw e
-      }
+  const bestEl = getBestContentElement(selectors.content)
+  if (bestEl?.innerHTML) {
+    const codeBlockBackups = backupAndSimplifyCodeBlocks(bestEl)
+    try {
+      const clonedContent = bestEl.cloneNode(true) as HTMLElement
+      restoreCodeBlocks(codeBlockBackups)
+      stripNonContentNodes(clonedContent)
+      preprocessContentDOM(clonedContent)
+      html = clonedContent.innerHTML
+    } catch (e) {
+      restoreCodeBlocks(codeBlockBackups)
+      throw e
     }
   }
 
@@ -878,6 +1035,9 @@ function extractWithSelectors(): ExtractedArticle | null {
 
   // 转换为 Markdown
   const markdown = htmlToMarkdownNative(html)
+  if (!markdown || markdown.replace(/\s+/g, '').length < 20) {
+    return null
+  }
 
   const cover = document.querySelector('meta[property="og:image"]')?.getAttribute('content')
   const summary = document.querySelector('meta[property="og:description"]')?.getAttribute('content')
@@ -1162,7 +1322,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       return false // 不处理，交给 weixin-editor.ts 或 weixin.ts
     }
     const loading = showLoading()
-    extractArticle().then(article => {
+    extractArticleRobust().then(article => {
       loading.remove()
       sendResponse({ article })
     }).catch(() => { loading.remove(); sendResponse({ article: null }) })
@@ -1171,7 +1331,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     // 复用按钮点击时已显示的 loading，否则新建
     const loading = pendingLoading || showLoading()
     pendingLoading = null
-    extractArticle().then(article => {
+    extractArticleRobust().then(article => {
       loading.remove()
       if (article) {
         openEditor(article, message.platforms || [], message.selectedPlatforms || [])
